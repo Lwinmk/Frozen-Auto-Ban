@@ -11,7 +11,7 @@ import telebot
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 if not BOT_TOKEN:
     raise RuntimeError(
-        "BOT_TOKEN environment variable မရှိပါ။ Render Dashboard -> Environment ထဲမှာ BOT_TOKEN ထည့်ပြီး Redeploy လုပ်ပါ။"
+        "BOT_TOKEN environment variable is missing. Add BOT_TOKEN in Render Environment and redeploy."
     )
 
 DB_PATH = os.getenv("DB_PATH", "bot_memory.db")
@@ -64,8 +64,8 @@ def init_db():
             CREATE TABLE IF NOT EXISTS replies (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 trigger_key TEXT NOT NULL,
-                reply_type TEXT NOT NULL, -- 'text' or 'sticker'
-                reply_content TEXT NOT NULL, -- text or sticker file_id
+                reply_type TEXT NOT NULL,
+                reply_content TEXT NOT NULL,
                 weight INTEGER DEFAULT 1,
                 created_by INTEGER,
                 UNIQUE(trigger_key, reply_type, reply_content)
@@ -310,9 +310,9 @@ def inspect_user_matches(user, extra_entities=None, extra_text: str = ""):
         reasons.append("Custom/Premium Emoji")
 
     info = {
-        "full_name": full_name or "မရှိပါ",
-        "username": f"@{username}" if username else "မရှိပါ",
-        "bio": bio or "မရှိပါ",
+        "full_name": full_name or "None",
+        "username": f"@{username}" if username else "None",
+        "bio": bio or "None",
         "reasons": reasons,
     }
     return bool(reasons), info
@@ -337,25 +337,25 @@ def ban_user_with_report(chat, user, title_label: str, reason_summary: str, sour
 
         first_name = user.first_name or ""
         last_name = user.last_name or ""
-        full_name = f"{first_name} {last_name}".strip() or "မရှိပါ"
-        username = f"@{user.username}" if user.username else "မရှိပါ"
+        full_name = f"{first_name} {last_name}".strip() or "None"
+        username = f"@{user.username}" if user.username else "None"
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         ban_message = (
-            f"🚫 <b>{telebot.util.escape(title_label)}</b>\n"
-            f"━━━━━━━━━━━━━━━\n"
+            f"<b>{telebot.util.escape(title_label)}</b>\n"
+            f"---------------\n"
             f"<b>User:</b> {telebot.util.escape(full_name)}\n"
             f"<b>Username:</b> {telebot.util.escape(username)}\n"
             f"<b>User ID:</b> <code>{user.id}</code>\n"
-            f"<b>အကြောင်းရင်း:</b> {telebot.util.escape(reason_summary)}\n"
-            f"<b>အချိန်:</b> {timestamp}"
+            f"<b>Reason:</b> {telebot.util.escape(reason_summary)}\n"
+            f"<b>Time:</b> {timestamp}"
         )
         bot.send_message(chat_id, ban_message, parse_mode="HTML")
         print(f"[BANNED] {user.id} in {chat_id} -> {reason_summary}")
         return True
 
     except Exception as e:
-        error_msg = f"⚠️ User <code>{user.id}</code> ကို Ban မရပါ: {telebot.util.escape(str(e))}"
+        error_msg = f"Failed to ban user <code>{user.id}</code>: {telebot.util.escape(str(e))}"
         print(error_msg)
         try:
             bot.send_message(chat_id, error_msg, parse_mode="HTML")
@@ -386,27 +386,27 @@ def execute_ban(chat, user, title_label: str, extra_entities=None, extra_text: s
 @bot.message_handler(commands=["start", "help"])
 def help_cmd(message):
     if message.chat.type != "private" and not is_group_admin(message):
-        bot.reply_to(message, "❌ Group ထဲမှာ ဒီ Command ကို Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only in groups.")
         return
 
     help_text = (
-        "🛡️🤖 <b>Auto-Ban + Self-Learning Auto-Reply Bot</b>\n"
-        "━━━━━━━━━━━━━━━\n"
-        "<b>[Auto-Ban Commands]</b>\n"
-        "• <code>/words</code> — Ban စာရင်းကြည့်ရန်\n"
-        "• <code>/addword စာသား</code> — စာသားထည့်ရန်\n"
-        "• <code>/delword စာသား</code> — စာသားဖျက်ရန်\n"
-        "• <code>/toggleban</code> — Auto-Ban ဖွင့်/ပိတ်\n"
-        "• <code>/toggleemoji</code> — Custom Emoji Ban ဖွင့်/ပိတ်\n"
-        "• <code>/togglelink</code> & <code>/togglelinkban</code> — Link ဖျက်/Ban\n"
-        "• <code>/toggleforward</code> & <code>/toggleforwardban</code> — Forward ဖျက်/Ban\n"
-        "• <code>/check</code> (Reply ပြီး) — User စစ်ကြည့်ရန်\n"
-        "• <code>/ban</code> & <code>/unban UserID</code> — Manual Ban/Unban\n"
-        "• <code>/stats</code> — Ban & Memory Stats ကြည့်ရန်\n\n"
-        "<b>[Auto-Reply Commands]</b>\n"
-        "• Reply ပြီး စာ/Sticker ပို့ရုံနဲ့ ကိုယ့်ဘာသာ မှတ်ပြီး ပြန်ဖြေပါတယ်\n"
-        "• <code>/teach စာသား</code> (Reply ပြီး) — သီးသန့် သင်ပေးရန်\n"
-        "• <code>/togglereply</code> — Auto-Reply ဖွင့်/ပိတ်"
+        "<b>Auto-Ban + Self-Learning Auto-Reply Bot</b>\n"
+        "---------------\n"
+        "<b>[Auto-Ban]</b>\n"
+        "- /words : List banned words\n"
+        "- /addword word : Add banned word\n"
+        "- /delword word : Remove banned word\n"
+        "- /toggleban : Toggle auto-ban\n"
+        "- /toggleemoji : Toggle custom emoji ban\n"
+        "- /togglelink & /togglelinkban : Link delete/ban\n"
+        "- /toggleforward & /toggleforwardban : Forward delete/ban\n"
+        "- /check (reply) : Check user\n"
+        "- /ban & /unban user_id : Manual ban/unban\n"
+        "- /stats : Show stats\n\n"
+        "<b>[Auto-Reply]</b>\n"
+        "- Reply to messages/stickers to auto-learn\n"
+        "- /teach trigger (reply) : Teach reply\n"
+        "- /togglereply : Toggle auto-reply"
     )
     bot.reply_to(message, help_text, parse_mode="HTML")
 
@@ -414,84 +414,84 @@ def help_cmd(message):
 @bot.message_handler(commands=["toggleban"])
 def toggle_ban_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     s = load_settings()
     s["auto_ban_enabled"] = not bool(s.get("auto_ban_enabled", True))
     save_settings(s)
-    bot.reply_to(message, f"🛡️ Auto-Ban: <b>{'ON' if s['auto_ban_enabled'] else 'OFF'}</b>", parse_mode="HTML")
+    bot.reply_to(message, f"Auto-Ban: <b>{'ON' if s['auto_ban_enabled'] else 'OFF'}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["togglereply"])
 def toggle_reply_cmd(message):
     if not is_admin_or_private(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     s = load_settings()
     s["auto_reply_enabled"] = not bool(s.get("auto_reply_enabled", True))
     save_settings(s)
-    bot.reply_to(message, f"🤖 Auto-Reply: <b>{'ON' if s['auto_reply_enabled'] else 'OFF'}</b>", parse_mode="HTML")
+    bot.reply_to(message, f"Auto-Reply: <b>{'ON' if s['auto_reply_enabled'] else 'OFF'}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["toggleemoji"])
 def toggle_emoji_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     s = load_settings()
     s["ban_custom_emoji"] = not bool(s.get("ban_custom_emoji", True))
     save_settings(s)
-    bot.reply_to(message, f"✨ Custom/Premium Emoji Ban: <b>{'ON' if s['ban_custom_emoji'] else 'OFF'}</b>", parse_mode="HTML")
+    bot.reply_to(message, f"Custom Emoji Ban: <b>{'ON' if s['ban_custom_emoji'] else 'OFF'}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["togglelink"])
 def toggle_link_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     s = load_settings()
     s["delete_links"] = not bool(s.get("delete_links", True))
     save_settings(s)
-    bot.reply_to(message, f"🔗 Link Delete: <b>{'ON' if s['delete_links'] else 'OFF'}</b>", parse_mode="HTML")
+    bot.reply_to(message, f"Link Delete: <b>{'ON' if s['delete_links'] else 'OFF'}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["togglelinkban"])
 def toggle_link_ban_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     s = load_settings()
     s["ban_on_links"] = not bool(s.get("ban_on_links", False))
     save_settings(s)
-    bot.reply_to(message, f"🚫 Link Auto-Ban: <b>{'ON' if s['ban_on_links'] else 'OFF'}</b>", parse_mode="HTML")
+    bot.reply_to(message, f"Link Auto-Ban: <b>{'ON' if s['ban_on_links'] else 'OFF'}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["toggleforward"])
 def toggle_forward_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     s = load_settings()
     s["delete_forwards"] = not bool(s.get("delete_forwards", True))
     save_settings(s)
-    bot.reply_to(message, f"↪️ Forward Delete: <b>{'ON' if s['delete_forwards'] else 'OFF'}</b>", parse_mode="HTML")
+    bot.reply_to(message, f"Forward Delete: <b>{'ON' if s['delete_forwards'] else 'OFF'}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["toggleforwardban"])
 def toggle_forward_ban_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     s = load_settings()
     s["ban_on_forwards"] = not bool(s.get("ban_on_forwards", False))
     save_settings(s)
-    bot.reply_to(message, f"🚫 Forward Auto-Ban: <b>{'ON' if s['ban_on_forwards'] else 'OFF'}</b>", parse_mode="HTML")
+    bot.reply_to(message, f"Forward Auto-Ban: <b>{'ON' if s['ban_on_forwards'] else 'OFF'}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["stats"])
 def stats_cmd(message):
     if message.chat.type != "private" and not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
 
     s = load_settings()
@@ -499,16 +499,16 @@ def stats_cmd(message):
     total_r, triggers_r, stickers_r = get_reply_stats()
 
     stats_text = (
-        f"📊 <b>Bot Stats & Settings</b>\n"
-        f"━━━━━━━━━━━━━━━\n"
-        f"• <b>Auto-Ban:</b> <code>{'ON' if s.get('auto_ban_enabled', True) else 'OFF'}</code>\n"
-        f"• <b>Total Banned:</b> <code>{s.get('ban_count', 0)}</code>\n"
-        f"• <b>Banned Words:</b> <code>{len(words)}</code> ခု\n"
-        f"• <b>Custom Emoji Ban:</b> <code>{'ON' if s.get('ban_custom_emoji', True) else 'OFF'}</code>\n"
-        f"• <b>Link Delete/Ban:</b> <code>{'ON' if s.get('delete_links', True) else 'OFF'}</code> / <code>{'ON' if s.get('ban_on_links', False) else 'OFF'}</code>\n"
-        f"• <b>Forward Delete/Ban:</b> <code>{'ON' if s.get('delete_forwards', True) else 'OFF'}</code> / <code>{'ON' if s.get('ban_on_forwards', False) else 'OFF'}</code>\n"
-        f"• <b>Auto-Reply:</b> <code>{'ON' if s.get('auto_reply_enabled', True) else 'OFF'}</code>\n"
-        f"• <b>Learned Triggers/Replies:</b> <code>{triggers_r}</code> / <code>{total_r}</code> (Stickers: <code>{stickers_r}</code>)"
+        f"<b>Bot Stats & Settings</b>\n"
+        f"---------------\n"
+        f"- Auto-Ban: <code>{'ON' if s.get('auto_ban_enabled', True) else 'OFF'}</code>\n"
+        f"- Total Banned: <code>{s.get('ban_count', 0)}</code>\n"
+        f"- Banned Words: <code>{len(words)}</code>\n"
+        f"- Custom Emoji Ban: <code>{'ON' if s.get('ban_custom_emoji', True) else 'OFF'}</code>\n"
+        f"- Link Delete/Ban: <code>{'ON' if s.get('delete_links', True) else 'OFF'}</code> / <code>{'ON' if s.get('ban_on_links', False) else 'OFF'}</code>\n"
+        f"- Forward Delete/Ban: <code>{'ON' if s.get('delete_forwards', True) else 'OFF'}</code> / <code>{'ON' if s.get('ban_on_forwards', False) else 'OFF'}</code>\n"
+        f"- Auto-Reply: <code>{'ON' if s.get('auto_reply_enabled', True) else 'OFF'}</code>\n"
+        f"- Learned Triggers/Replies: <code>{triggers_r}</code> / <code>{total_r}</code> (Stickers: <code>{stickers_r}</code>)"
     )
     bot.reply_to(message, stats_text, parse_mode="HTML")
 
@@ -516,49 +516,71 @@ def stats_cmd(message):
 @bot.message_handler(commands=["addword"])
 def add_word_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        bot.reply_to(message, "အသုံးပြုပုံ: <code>/addword frozen</code>", parse_mode="HTML")
+        bot.reply_to(message, "Usage: /addword frozen")
         return
     new_word = parts[1].strip().lower()
     words = load_banned_words()
     if new_word in words:
-        bot.reply_to(message, f"ℹ️ <code>{telebot.util.escape(new_word)}</code> က ရှိပြီးသား ဖြစ်ပါတယ်။", parse_mode="HTML")
+        bot.reply_to(message, f"Already exists: <code>{telebot.util.escape(new_word)}</code>", parse_mode="HTML")
         return
     words.append(new_word)
     save_banned_words(words)
-    bot.reply_to(message, f"✅ <b>{telebot.util.escape(new_word)}</b> ကို Ban စာရင်းထဲ ထည့်လိုက်ပါပြီ။", parse_mode="HTML")
+    bot.reply_to(message, f"Added: <b>{telebot.util.escape(new_word)}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["delword"])
 def del_word_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        bot.reply_to(message, "အသုံးပြုပုံ: <code>/delword frozen</code>", parse_mode="HTML")
+        bot.reply_to(message, "Usage: /delword frozen")
         return
     target = parts[1].strip().lower()
     words = load_banned_words()
     if target not in words:
-        bot.reply_to(message, f"⚠️ <code>{telebot.util.escape(target)}</code> က စာရင်းထဲမှာ မရှိပါ။", parse_mode="HTML")
+        bot.reply_to(message, f"Not found: <code>{telebot.util.escape(target)}</code>", parse_mode="HTML")
         return
     words.remove(target)
     save_banned_words(words)
-    bot.reply_to(message, f"🗑️ <b>{telebot.util.escape(target)}</b> ကို ဖျက်လိုက်ပါပြီ။", parse_mode="HTML")
+    bot.reply_to(message, f"Removed: <b>{telebot.util.escape(target)}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["words"])
 def list_words_cmd(message):
     if not is_group_admin(message):
-        bot.reply_to(message, "❌ Group Admin တွေသာ အသုံးပြုနိုင်ပါတယ်။")
+        bot.reply_to(message, "Admin only.")
         return
     words = load_banned_words()
     if not words:
-        bot.reply_to(message, "📋 Ban စာရင်းထဲမှာ စာသား မရှိသေးပါ။")
+        bot.reply_to(message, "No banned words configured.")
         return
-    formatted = "\n".join(f"• <code>{telebot.util.escape(w)}</code>" for w in words)
-    bot.reply_to(message, f"📋 <b>Ban စာရင်း ({len(words)} 
+    formatted = "\n".join(f"- <code>{telebot.util.escape(w)}</code>" for w in words)
+    msg_text = f"<b>Banned Words ({len(words)}):</b>\n{formatted}"
+    bot.reply_to(message, msg_text, parse_mode="HTML")
+
+
+@bot.message_handler(commands=["check"])
+def check_user_cmd(message):
+    if not is_group_admin(message):
+        bot.reply_to(message, "Admin only.")
+        return
+    if not message.reply_to_message or not message.reply_to_message.from_user:
+        bot.reply_to(message, "Reply to a user's message and use /check")
+        return
+    target_user = message.reply_to_message.from_user
+    matched, info = inspect_user_matches(target_user)
+    status_text = f"MATCH ({', '.join(info['reasons'])})" if matched else "CLEAN"
+    reply_text = (
+        f"<b>User Check Result</b>\n"
+        f"---------------\n"
+        f"<b>Name:</b> {telebot.util.escape(info['full_name'])}\n"
+        f"<b>Username:</b> {telebot.util.escape(info['username'])}\n"
+        f"<b>User ID:</b> <code>{target_user.id}</code>\n"
+        f"<b>Bio:</b> {telebot.util.escape(info['bio'])}\n"
+        f"<b>Status:</b> {telebot.u
