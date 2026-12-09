@@ -4,15 +4,14 @@ import random
 import re
 import sqlite3
 import threading
+import time
 from datetime import datetime
 from flask import Flask
 import telebot
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 if not BOT_TOKEN:
-    raise RuntimeError(
-        "BOT_TOKEN environment variable is missing. Add BOT_TOKEN in Render Environment and redeploy."
-    )
+    raise RuntimeError("BOT_TOKEN is missing in Render Environment.")
 
 DB_PATH = os.getenv("DB_PATH", "bot_memory.db")
 WORDS_FILE = "banned_words.json"
@@ -38,8 +37,8 @@ URL_REGEX = re.compile(
     re.IGNORECASE,
 )
 
-bot = telebot.TeleBot(BOT_TOKEN)
-BOT_ID = bot.get_me().id
+bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
+BOT_ID = None
 db_lock = threading.Lock()
 
 app = Flask(__name__)
@@ -47,14 +46,25 @@ app = Flask(__name__)
 
 @app.route("/")
 def health_check():
-    return "Bot is running!", 200
+    return "OK", 200
 
 
 def run_flask():
     app.run(host="0.0.0.0", port=PORT, use_reloader=False)
 
 
-# ================= DATABASE (AUTO-REPLY MEMORY) =================
+def resolve_bot_id():
+    global BOT_ID
+    while BOT_ID is None:
+        try:
+            me = bot.get_me()
+            BOT_ID = me.id
+            print(f"Connected as @{me.username} ({BOT_ID})")
+            return
+        except Exception as e:
+            print(f"get_me retry error: {e}")
+            time.sleep(5)
+
 
 def init_db():
     with db_lock:
@@ -83,7 +93,6 @@ def add_memory(trigger_key: str, reply_type: str, reply_content: str, user_id: i
     key = normalize_text(trigger_key)
     if not key or not reply_content:
         return
-
     with db_lock:
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         cur = conn.cursor()
@@ -101,7 +110,6 @@ def get_replies_for_key(trigger_key: str):
     key = normalize_text(trigger_key)
     if not key:
         return []
-
     with db_lock:
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         cur = conn.cursor()
@@ -116,11 +124,11 @@ def get_replies_for_key(trigger_key: str):
     if not rows:
         return []
 
-    weighted_pool = []
+    pool = []
     for r_type, r_content, weight in rows:
         count = max(1, min(int(weight or 1), 10))
-        weighted_pool.extend([(r_type, r_content)] * count)
-    return weighted_pool
+        pool.extend([(r_type, r_content)] * count)
+    return pool
 
 
 def get_reply_stats():
@@ -136,13 +144,14 @@ def get_reply_stats():
 
 
 def send_stored_reply(chat_id: int, reply_to_id: int, reply_type: str, reply_content: str):
-    if reply_type == "sticker":
-        bot.send_sticker(chat_id, reply_content, reply_to_message_id=reply_to_id)
-    else:
-        bot.send_message(chat_id, reply_content, reply_to_message_id=reply_to_id)
+    try:
+        if reply_type == "sticker":
+            bot.send_sticker(chat_id, reply_content, reply_to_message_id=reply_to_id)
+        else:
+            bot.send_message(chat_id, reply_content, reply_to_message_id=reply_to_id, parse_mode=None)
+    except Exception as e:
+        print(f"send_stored_reply error: {e}")
 
-
-# ================= BANNED WORDS & SETTINGS =================
 
 def load_banned_words() -> list[str]:
     if not os.path.exists(WORDS_FILE):
@@ -213,8 +222,6 @@ def is_admin_or_private(message) -> bool:
     return is_group_admin(message)
 
 
-# ================= AUTO-BAN INSPECTION =================
-
 def has_custom_emoji(entities) -> bool:
     if not entities:
         return False
@@ -225,11 +232,9 @@ def has_link(message) -> bool:
     text = message.text or message.caption or ""
     if URL_REGEX.search(text):
         return True
-
     entities = list(message.entities or []) + list(message.caption_entities or [])
     for ent in entities:
-        ent_type = getattr(ent, "type", None)
-        if ent_type in ("url", "text_link"):
+        if getattr(ent, "type", None) in ("url", "text_link"):
             return True
     return False
 
@@ -249,11 +254,9 @@ def extract_bio_from_chat(user_chat) -> str:
     bio = getattr(user_chat, "bio", None)
     if isinstance(bio, str) and bio:
         return bio
-
     raw = getattr(user_chat, "raw", None) or getattr(user_chat, "to_dict", lambda: {})()
     if isinstance(raw, dict) and isinstance(raw.get("bio"), str):
         return raw["bio"]
-
     return ""
 
 
@@ -265,29 +268,26 @@ def get_user_bio_safe(user_id: int):
         bio = extract_bio_from_chat(user_chat)
         bio_entities = getattr(user_chat, "bio_entities", None)
     except Exception as e:
-        print(f"[LOG] get_chat({user_id}) error: {e}")
+        print(f"get_chat({user_id}) error: {e}")
     return bio, bio_entities
 
 
 def inspect_user_matches(user, extra_entities=None, extra_text: str = ""):
     settings = load_settings()
-    first_name = user.first_name or ""
-    last_name = user.last_name or ""
-    full_name = f"{first_name} {last_name}".strip()
+    full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
     username = user.username or ""
-
     bio, bio_entities = get_user_bio_safe(user.id)
     banned_words = load_banned_words()
 
-    name_lower = full_name.lower()
-    username_lower = username.lower()
-    bio_lower = bio.lower()
-    extra_lower = (extra_text or "").lower()
+    name_l = full_name.lower()
+    user_l = username.lower()
+    bio_l = bio.lower()
+    msg_l = (extra_text or "").lower()
 
-    matched_name = [w for w in banned_words if w in name_lower]
-    matched_username = [w for w in banned_words if w in username_lower]
-    matched_bio = [w for w in banned_words if w in bio_lower]
-    matched_msg = [w for w in banned_words if extra_lower and w in extra_lower]
+    matched_name = [w for w in banned_words if w in name_l]
+    matched_user = [w for w in banned_words if w in user_l]
+    matched_bio = [w for w in banned_words if w in bio_l]
+    matched_msg = [w for w in banned_words if msg_l and w in msg_l]
 
     emoji_detected = False
     if settings.get("ban_custom_emoji", True):
@@ -300,8 +300,8 @@ def inspect_user_matches(user, extra_entities=None, extra_text: str = ""):
     reasons = []
     if matched_name:
         reasons.append(f"Name ({', '.join(matched_name)})")
-    if matched_username:
-        reasons.append(f"Username ({', '.join(matched_username)})")
+    if matched_user:
+        reasons.append(f"Username ({', '.join(matched_user)})")
     if matched_bio:
         reasons.append(f"Bio ({', '.join(matched_bio)})")
     if matched_msg:
@@ -335,9 +335,7 @@ def ban_user_with_report(chat, user, title_label: str, reason_summary: str, sour
         bot.ban_chat_member(chat_id, user.id)
         increment_ban_count()
 
-        first_name = user.first_name or ""
-        last_name = user.last_name or ""
-        full_name = f"{first_name} {last_name}".strip() or "None"
+        full_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or "None"
         username = f"@{user.username}" if user.username else "None"
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -353,14 +351,8 @@ def ban_user_with_report(chat, user, title_label: str, reason_summary: str, sour
         bot.send_message(chat_id, ban_message, parse_mode="HTML")
         print(f"[BANNED] {user.id} in {chat_id} -> {reason_summary}")
         return True
-
     except Exception as e:
-        error_msg = f"Failed to ban user <code>{user.id}</code>: {telebot.util.escape(str(e))}"
-        print(error_msg)
-        try:
-            bot.send_message(chat_id, error_msg, parse_mode="HTML")
-        except Exception:
-            pass
+        print(f"Ban error for {user.id}: {e}")
         return False
 
 
@@ -377,11 +369,8 @@ def execute_ban(chat, user, title_label: str, extra_entities=None, extra_text: s
     if not matched:
         return False
 
-    reason_summary = " | ".join(info["reasons"])
-    return ban_user_with_report(chat, user, title_label, reason_summary, source_msg=source_msg)
+    return ban_user_with_report(chat, user, title_label, " | ".join(info["reasons"]), source_msg=source_msg)
 
-
-# ================= COMMANDS =================
 
 @bot.message_handler(commands=["start", "help"])
 def help_cmd(message):
@@ -392,21 +381,18 @@ def help_cmd(message):
     help_text = (
         "<b>Auto-Ban + Self-Learning Auto-Reply Bot</b>\n"
         "---------------\n"
-        "<b>[Auto-Ban]</b>\n"
-        "- /words : List banned words\n"
-        "- /addword word : Add banned word\n"
-        "- /delword word : Remove banned word\n"
-        "- /toggleban : Toggle auto-ban\n"
-        "- /toggleemoji : Toggle custom emoji ban\n"
-        "- /togglelink & /togglelinkban : Link delete/ban\n"
-        "- /toggleforward & /toggleforwardban : Forward delete/ban\n"
-        "- /check (reply) : Check user\n"
-        "- /ban & /unban user_id : Manual ban/unban\n"
-        "- /stats : Show stats\n\n"
-        "<b>[Auto-Reply]</b>\n"
-        "- Reply to messages/stickers to auto-learn\n"
-        "- /teach trigger (reply) : Teach reply\n"
-        "- /togglereply : Toggle auto-reply"
+        "/words - List banned words\n"
+        "/addword word - Add banned word\n"
+        "/delword word - Remove banned word\n"
+        "/toggleban - Toggle auto-ban\n"
+        "/toggleemoji - Toggle custom emoji ban\n"
+        "/togglelink & /togglelinkban - Link delete/ban\n"
+        "/toggleforward & /toggleforwardban - Forward delete/ban\n"
+        "/check (reply) - Check user\n"
+        "/ban & /unban user_id - Manual ban/unban\n"
+        "/stats - Show stats\n"
+        "/teach trigger (reply) - Teach reply\n"
+        "/togglereply - Toggle auto-reply"
     )
     bot.reply_to(message, help_text, parse_mode="HTML")
 
@@ -419,7 +405,8 @@ def toggle_ban_cmd(message):
     s = load_settings()
     s["auto_ban_enabled"] = not bool(s.get("auto_ban_enabled", True))
     save_settings(s)
-    bot.reply_to(message, f"Auto-Ban: <b>{'ON' if s['auto_ban_enabled'] else 'OFF'}</b>", parse_mode="HTML")
+    state = "ON" if s["auto_ban_enabled"] else "OFF"
+    bot.reply_to(message, f"Auto-Ban: <b>{state}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["togglereply"])
@@ -430,7 +417,8 @@ def toggle_reply_cmd(message):
     s = load_settings()
     s["auto_reply_enabled"] = not bool(s.get("auto_reply_enabled", True))
     save_settings(s)
-    bot.reply_to(message, f"Auto-Reply: <b>{'ON' if s['auto_reply_enabled'] else 'OFF'}</b>", parse_mode="HTML")
+    state = "ON" if s["auto_reply_enabled"] else "OFF"
+    bot.reply_to(message, f"Auto-Reply: <b>{state}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["toggleemoji"])
@@ -441,7 +429,8 @@ def toggle_emoji_cmd(message):
     s = load_settings()
     s["ban_custom_emoji"] = not bool(s.get("ban_custom_emoji", True))
     save_settings(s)
-    bot.reply_to(message, f"Custom Emoji Ban: <b>{'ON' if s['ban_custom_emoji'] else 'OFF'}</b>", parse_mode="HTML")
+    state = "ON" if s["ban_custom_emoji"] else "OFF"
+    bot.reply_to(message, f"Custom Emoji Ban: <b>{state}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["togglelink"])
@@ -452,7 +441,8 @@ def toggle_link_cmd(message):
     s = load_settings()
     s["delete_links"] = not bool(s.get("delete_links", True))
     save_settings(s)
-    bot.reply_to(message, f"Link Delete: <b>{'ON' if s['delete_links'] else 'OFF'}</b>", parse_mode="HTML")
+    state = "ON" if s["delete_links"] else "OFF"
+    bot.reply_to(message, f"Link Delete: <b>{state}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["togglelinkban"])
@@ -463,7 +453,8 @@ def toggle_link_ban_cmd(message):
     s = load_settings()
     s["ban_on_links"] = not bool(s.get("ban_on_links", False))
     save_settings(s)
-    bot.reply_to(message, f"Link Auto-Ban: <b>{'ON' if s['ban_on_links'] else 'OFF'}</b>", parse_mode="HTML")
+    state = "ON" if s["ban_on_links"] else "OFF"
+    bot.reply_to(message, f"Link Auto-Ban: <b>{state}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["toggleforward"])
@@ -474,7 +465,8 @@ def toggle_forward_cmd(message):
     s = load_settings()
     s["delete_forwards"] = not bool(s.get("delete_forwards", True))
     save_settings(s)
-    bot.reply_to(message, f"Forward Delete: <b>{'ON' if s['delete_forwards'] else 'OFF'}</b>", parse_mode="HTML")
+    state = "ON" if s["delete_forwards"] else "OFF"
+    bot.reply_to(message, f"Forward Delete: <b>{state}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["toggleforwardban"])
@@ -485,7 +477,8 @@ def toggle_forward_ban_cmd(message):
     s = load_settings()
     s["ban_on_forwards"] = not bool(s.get("ban_on_forwards", False))
     save_settings(s)
-    bot.reply_to(message, f"Forward Auto-Ban: <b>{'ON' if s['ban_on_forwards'] else 'OFF'}</b>", parse_mode="HTML")
+    state = "ON" if s["ban_on_forwards"] else "OFF"
+    bot.reply_to(message, f"Forward Auto-Ban: <b>{state}</b>", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["stats"])
@@ -493,24 +486,29 @@ def stats_cmd(message):
     if message.chat.type != "private" and not is_group_admin(message):
         bot.reply_to(message, "Admin only.")
         return
-
     s = load_settings()
     words = load_banned_words()
     total_r, triggers_r, stickers_r = get_reply_stats()
+    ab_st = "ON" if s.get("auto_ban_enabled", True) else "OFF"
+    em_st = "ON" if s.get("ban_custom_emoji", True) else "OFF"
+    ld_st = "ON" if s.get("delete_links", True) else "OFF"
+    lb_st = "ON" if s.get("ban_on_links", False) else "OFF"
+    fd_st = "ON" if s.get("delete_forwards", True) else "OFF"
+    fb_st = "ON" if s.get("ban_on_forwards", False) else "OFF"
+    ar_st = "ON" if s.get("auto_reply_enabled", True) else "OFF"
 
-    stats_text = (
-        f"<b>Bot Stats & Settings</b>\n"
-        f"---------------\n"
-        f"- Auto-Ban: <code>{'ON' if s.get('auto_ban_enabled', True) else 'OFF'}</code>\n"
-        f"- Total Banned: <code>{s.get('ban_count', 0)}</code>\n"
-        f"- Banned Words: <code>{len(words)}</code>\n"
-        f"- Custom Emoji Ban: <code>{'ON' if s.get('ban_custom_emoji', True) else 'OFF'}</code>\n"
-        f"- Link Delete/Ban: <code>{'ON' if s.get('delete_links', True) else 'OFF'}</code> / <code>{'ON' if s.get('ban_on_links', False) else 'OFF'}</code>\n"
-        f"- Forward Delete/Ban: <code>{'ON' if s.get('delete_forwards', True) else 'OFF'}</code> / <code>{'ON' if s.get('ban_on_forwards', False) else 'OFF'}</code>\n"
-        f"- Auto-Reply: <code>{'ON' if s.get('auto_reply_enabled', True) else 'OFF'}</code>\n"
-        f"- Learned Triggers/Replies: <code>{triggers_r}</code> / <code>{total_r}</code> (Stickers: <code>{stickers_r}</code>)"
+    text = (
+        f"<b>Bot Stats</b>\n"
+        f"Auto-Ban: <code>{ab_st}</code>\n"
+        f"Total Banned: <code>{s.get('ban_count', 0)}</code>\n"
+        f"Banned Words: <code>{len(words)}</code>\n"
+        f"Custom Emoji Ban: <code>{em_st}</code>\n"
+        f"Link Delete/Ban: <code>{ld_st}</code> / <code>{lb_st}</code>\n"
+        f"Forward Delete/Ban: <code>{fd_st}</code> / <code>{fb_st}</code>\n"
+        f"Auto-Reply: <code>{ar_st}</code>\n"
+        f"Triggers/Replies: <code>{triggers_r}</code> / <code>{total_r}</code> (Stickers: <code>{stickers_r}</code>)"
     )
-    bot.reply_to(message, stats_text, parse_mode="HTML")
+    bot.reply_to(message, text, parse_mode="HTML")
 
 
 @bot.message_handler(commands=["addword"])
@@ -558,11 +556,11 @@ def list_words_cmd(message):
         return
     words = load_banned_words()
     if not words:
-        bot.reply_to(message, "No banned words configured.")
+        bot.reply_to(message, "No banned words.")
         return
-    formatted = "\n".join(f"- <code>{telebot.util.escape(w)}</code>" for w in words)
-    msg_text = f"<b>Banned Words ({len(words)}):</b>\n{formatted}"
-    bot.reply_to(message, msg_text, parse_mode="HTML")
+    lines = [f"- <code>{telebot.util.escape(w)}</code>" for w in words]
+    body = "\n".join(lines)
+    bot.reply_to(message, f"<b>Banned Words ({len(words)}):</b>\n{body}", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["check"])
@@ -571,16 +569,29 @@ def check_user_cmd(message):
         bot.reply_to(message, "Admin only.")
         return
     if not message.reply_to_message or not message.reply_to_message.from_user:
-        bot.reply_to(message, "Reply to a user's message and use /check")
+        bot.reply_to(message, "Reply to a message and send /check")
         return
     target_user = message.reply_to_message.from_user
     matched, info = inspect_user_matches(target_user)
-    status_text = f"MATCH ({', '.join(info['reasons'])})" if matched else "CLEAN"
-    reply_text = (
-        f"<b>User Check Result</b>\n"
-        f"---------------\n"
-        f"<b>Name:</b> {telebot.util.escape(info['full_name'])}\n"
-        f"<b>Username:</b> {telebot.util.escape(info['username'])}\n"
-        f"<b>User ID:</b> <code>{target_user.id}</code>\n"
-        f"<b>Bio:</b> {telebot.util.escape(info['bio'])}\n"
-        f"<b>Status:</b> {telebot.u
+    status = f"MATCH ({', '.join(info['reasons'])})" if matched else "CLEAN"
+    text = (
+        f"<b>User Check</b>\n"
+        f"Name: {telebot.util.escape(info['full_name'])}\n"
+        f"Username: {telebot.util.escape(info['username'])}\n"
+        f"User ID: <code>{target_user.id}</code>\n"
+        f"Bio: {telebot.util.escape(info['bio'])}\n"
+        f"Status: {telebot.util.escape(status)}"
+    )
+    bot.reply_to(message, text, parse_mode="HTML")
+
+
+@bot.message_handler(commands=["ban"])
+def manual_ban_cmd(message):
+    if not is_group_admin(message):
+        bot.reply_to(message, "Admin only.")
+        return
+    target_id = None
+    label = None
+    if message.reply_to_message and message.reply_to_message.from_user:
+        u = message.reply_to_message.from_user
+        target_id
